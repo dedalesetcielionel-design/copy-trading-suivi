@@ -154,13 +154,20 @@
     .val-input:focus { border-color: var(--accent); }
     .val-input::placeholder { color: var(--muted); font-weight: 400; }
     .dep-input {
-      width: 76px; background: var(--yellow-bg); border: 1px solid rgba(245,158,11,0.3);
+      width: 58px; background: var(--yellow-bg); border: 1px solid rgba(245,158,11,0.3);
       border-radius: var(--radius-sm); color: var(--yellow);
       font-size: 12px; font-weight: 600; padding: 5px 6px;
       text-align: center; outline: none;
     }
     .dep-input:focus { border-color: var(--yellow); }
     .dep-input::placeholder { color: rgba(245,158,11,0.35); font-weight: 400; }
+    .dep-type-select {
+      width: 46px; background: var(--surface2); border: 1px solid var(--border2);
+      border-radius: var(--radius-sm); color: var(--text);
+      font-size: 13px; font-weight: 700; padding: 5px 2px;
+      text-align: center; outline: none; cursor: pointer;
+    }
+    .dep-type-select:focus { border-color: var(--accent); }
     .pct-pill {
       display: inline-block; padding: 3px 7px; border-radius: 20px;
       font-size: 11px; font-weight: 600;
@@ -230,7 +237,7 @@
 </div>
 
 <div class="legend">
-  <span>🟡 Dépôt = positif &nbsp;|&nbsp; Retrait = négatif</span>
+  <span>🟡 Choisis ➕ Dépôt ou ➖ Retrait, puis saisis un montant positif</span>
   <span style="color:var(--purple)">🟣 Stats globales = depuis le 1er mois saisi</span>
 </div>
 
@@ -272,6 +279,18 @@ function fmtMonthKey(y, m, sfx) { return `ct_m_${y}_${m}${sfx||''}`; }
 
 function ls(key) { try { return localStorage.getItem(key); } catch(e) { return null; } }
 function lsSet(key, val) { try { if(val===''||val===null) localStorage.removeItem(key); else localStorage.setItem(key,val); } catch(e){} }
+
+/* ---- DEPOSIT/WITHDRAWAL INPUT HELPER ----
+   Lit le signe choisi dans le <select> et le montant (toujours positif tapé),
+   calcule la valeur signée et l'enregistre. Ne touche jamais aux valeurs déjà stockées. */
+function saveDep(y, m, day, selectId, amountId) {
+  const sign = parseInt(document.getElementById(selectId).value, 10);
+  const raw = document.getElementById(amountId).value;
+  const amount = raw !== '' ? Math.abs(parseFloat(raw)) : NaN;
+  const v = !isNaN(amount) ? (sign * amount) : '';
+  lsSet(fmtKey(new Date(y, m, day, 12, 0, 0), '_dep'), v === '' ? '' : String(v));
+  render();
+}
 
 /* ---- CAPITAL LOGIC ---- */
 // Retourne la dernière valeur saisie d'un mois donné
@@ -435,14 +454,25 @@ function render() {
       ? `font-size:11px;color:${estim >= capital ? 'var(--green)' : 'var(--red)'}`
       : `font-size:11px;color:var(--muted)`;
 
+    // Cellule Dépôt/Retrait :
+    // - si une valeur est déjà enregistrée pour ce jour -> badge ➕/➖ + bouton de suppression (comportement inchangé)
+    // - sinon -> sélecteur ➕/➖ + champ de montant TOUJOURS positif (nouveau comportement)
+    const selectId = `dep-sign-${i}`;
+    const amountId = `dep-amt-${i}`;
     const depCell = dep !== 0
       ? `<div style="display:flex;align-items:center;justify-content:center;gap:4px">
-           <span class="dep-badge">${dep > 0 ? '+' : ''}${dep.toFixed(0)} ${currency}</span>
+           <span class="dep-badge">${dep > 0 ? '➕' : '➖'} ${Math.abs(dep).toFixed(0)} ${currency}</span>
            <button onclick="lsSet(fmtKey(new Date(${d.getFullYear()},${d.getMonth()},${d.getDate()},12,0,0),'_dep'),'');render()"
              style="background:none;border:none;color:var(--muted);font-size:14px;cursor:pointer;line-height:1">×</button>
          </div>`
-      : `<input class="dep-input" type="number" step="1" placeholder="0"
-           onchange="lsSet(fmtKey(new Date(${d.getFullYear()},${d.getMonth()},${d.getDate()},12,0,0),'_dep'),this.value);render()" />`;
+      : `<div style="display:flex;align-items:center;justify-content:center;gap:3px">
+           <select class="dep-type-select" id="${selectId}" title="Dépôt ou retrait ?">
+             <option value="1">➕</option>
+             <option value="-1">➖</option>
+           </select>
+           <input class="dep-input" id="${amountId}" type="number" step="1" min="0" placeholder="0"
+             onchange="saveDep(${d.getFullYear()},${d.getMonth()},${d.getDate()},'${selectId}','${amountId}')" />
+         </div>`;
 
     tbody += `<tr class="${isWeekStart && i > 0 ? 'week-sep' : ''}">
       <td>
