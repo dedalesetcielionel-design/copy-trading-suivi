@@ -91,6 +91,23 @@
     }
     .small-btn:active { background: var(--accent2); color: var(--text); }
 
+    /* SLOT BAR */
+    .slot-bar {
+      display: flex; gap: 6px; margin-top: 10px; overflow-x: auto;
+      -webkit-overflow-scrolling: touch; padding-bottom: 2px;
+    }
+    .slot-btn {
+      background: var(--surface2); border: 1px solid var(--border2);
+      border-radius: 20px; color: var(--muted);
+      font-size: 12px; font-weight: 600; padding: 6px 12px;
+      cursor: pointer; white-space: nowrap; flex-shrink: 0;
+    }
+    .slot-btn.active { background: rgba(34,211,238,0.15); border-color: var(--accent); color: var(--accent); }
+    .slot-edit {
+      background: none; border: 1px solid var(--border2); border-radius: 20px;
+      font-size: 12px; padding: 5px 9px; cursor: pointer; flex-shrink: 0;
+    }
+
     /* LEGEND */
     .legend {
       display: flex; gap: 14px; padding: 7px 16px;
@@ -205,9 +222,10 @@
 
 <div class="header">
   <div class="header-row">
-    <a href="index.html" style="color:var(--muted);font-size:20px;text-decoration:none;margin-right:8px">‹</a><div class="app-title">📈 Copy Tracker</div>
+    <a href="index.html" style="color:var(--muted);font-size:20px;text-decoration:none;margin-right:8px">‹</a><div class="app-title" id="app-title">📈 Copy Tracker</div>
     <div style="font-size:11px;color:var(--muted)" id="days-count"></div>
   </div>
+  <div class="slot-bar" id="slot-bar"></div>
   <div class="month-nav">
     <button class="nav-btn" onclick="changeMonth(-1)">&#8249;</button>
     <div class="month-title" id="month-title"></div>
@@ -274,8 +292,42 @@ const _now = new Date();
 let year = _now.getFullYear(), month = _now.getMonth();
 
 /* ---- STORAGE HELPERS ---- */
-function fmtKey(d, sfx) { return `ct_${d.getFullYear()}_${d.getMonth()}_${d.getDate()}${sfx||''}`; }
-function fmtMonthKey(y, m, sfx) { return `ct_m_${y}_${m}${sfx||''}`; }
+/* ---- MULTI-TABLEAUX ----
+   Tableau 0 = ton tableau d'origine : mêmes clés qu'avant (ct_...), donc aucune donnée perdue.
+   Tableaux 1 à 4 = nouveaux, clés séparées (ct1_..., ct2_..., etc.). */
+const SLOTS = 5;
+let slot = 0;
+try { const sv = parseInt(localStorage.getItem('ctslot'), 10); if (sv >= 0 && sv < SLOTS) slot = sv; } catch(e) {}
+
+function slotPrefix() { return slot === 0 ? 'ct_' : `ct${slot}_`; }
+function defaultName(i) { return i === 0 ? 'Copy Trading' : `Produit ${i + 1}`; }
+function getSlotName(i) { const n = ls(`ctname_${i}`); return n && n.trim() ? n : defaultName(i); }
+function escapeHtml(t) { return t.replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+
+function fmtKey(d, sfx) { return `${slotPrefix()}${d.getFullYear()}_${d.getMonth()}_${d.getDate()}${sfx||''}`; }
+function fmtMonthKey(y, m, sfx) { return `${slotPrefix()}m_${y}_${m}${sfx||''}`; }
+
+function renderSlotBar() {
+  let h = '';
+  for (let i = 0; i < SLOTS; i++) {
+    h += `<button class="slot-btn ${i === slot ? 'active' : ''}" onclick="switchSlot(${i})">${escapeHtml(getSlotName(i))}</button>`;
+  }
+  h += `<button class="slot-edit" onclick="renameSlot()" title="Renommer ce tableau">✏️</button>`;
+  document.getElementById('slot-bar').innerHTML = h;
+}
+function switchSlot(i) {
+  slot = i;
+  try { localStorage.setItem('ctslot', String(i)); } catch(e) {}
+  document.getElementById('capital-override').value = ls(fmtMonthKey(year, month, '_cap')) || '';
+  render();
+}
+function renameSlot() {
+  const n = prompt('Nom de ce tableau :', getSlotName(slot));
+  if (n === null) return;
+  const t = n.trim().slice(0, 24);
+  lsSet(`ctname_${slot}`, t === defaultName(slot) ? '' : t);
+  render();
+}
 
 function ls(key) { try { return localStorage.getItem(key); } catch(e) { return null; } }
 function lsSet(key, val) { try { if(val===''||val===null) localStorage.removeItem(key); else localStorage.setItem(key,val); } catch(e){} }
@@ -347,6 +399,18 @@ function changeMonth(delta) {
 }
 
 /* ---- GLOBAL STATS ---- */
+// Tableau 0 : départ mai 2025 comme avant. Nouveaux tableaux : départ au premier mois réellement saisi.
+function getStartMonth() {
+  if (slot === 0) return { y: FIRST_YEAR, m: FIRST_MONTH };
+  let y = FIRST_YEAR, m = FIRST_MONTH;
+  while (y < year || (y === year && m <= month)) {
+    const ov = ls(fmtMonthKey(y, m, '_cap'));
+    if (ov !== null && ov !== '') return { y, m };
+    if (getWorkdaysOf(y, m).some(d => { const v = ls(fmtKey(d, '')); return v !== null && v !== ''; })) return { y, m };
+    m++; if (m > 11) { m = 0; y++; }
+  }
+  return { y: year, m: month };
+}
 // Parcourt tous les mois depuis le premier jusqu'au mois courant
 function getGlobalStats(currentCapInfo) {
   const now = new Date();
@@ -355,7 +419,8 @@ function getGlobalStats(currentCapInfo) {
   let currentVal = null;
   let totalDeposits = 0;
 
-  let y = FIRST_YEAR, m = FIRST_MONTH;
+  const st = getStartMonth();
+  let y = st.y, m = st.m;
   while (y < year || (y === year && m <= month)) {
     const capInfo = getCapitalForMonth(y, m);
     if (firstCapital === null) firstCapital = capInfo.val;
@@ -397,6 +462,8 @@ function render() {
   const capital = capInfo.val;
 
   document.getElementById('month-title').textContent = `${MONTHS[month]} ${year}`;
+  document.getElementById('app-title').textContent = '📈 ' + getSlotName(slot);
+  renderSlotBar();
   document.getElementById('capital-display').textContent = capital.toFixed(2) + ' ' + currency;
   document.getElementById('capital-origin').textContent = capInfo.origin === 'manuel' ? '(saisi manuellement)' : capInfo.origin !== 'défaut' ? '(' + capInfo.origin + ')' : '(défaut — premier mois)';
 
@@ -522,7 +589,8 @@ function render() {
 
   // Stats globales
   const g = getGlobalStats(capInfo);
-  const monthsCount = (year - FIRST_YEAR) * 12 + (month - FIRST_MONTH) + 1;
+  const st = getStartMonth();
+  const monthsCount = (year - st.y) * 12 + (month - st.m) + 1;
 
   document.getElementById('stats-grid').innerHTML = `
     <div class="stat-card">
@@ -546,7 +614,7 @@ function render() {
     </div>
     ${g.currentVal !== null ? `
     <div class="stat-card global">
-      <div class="stat-label">🌍 Performance globale — depuis ${MONTHS[FIRST_MONTH]} ${FIRST_YEAR} (${monthsCount} mois)</div>
+      <div class="stat-label">🌍 Performance globale — depuis ${MONTHS[st.m]} ${st.y} (${monthsCount} mois)</div>
       <div class="stat-row">
         <div>
           <div class="stat-mini" style="color:var(--muted);font-size:10px;margin-bottom:2px">Capital initial</div>
